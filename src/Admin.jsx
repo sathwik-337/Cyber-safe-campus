@@ -50,12 +50,13 @@ function formatDateHuman(iso) {
 export default function Admin() {
   const [template, setTemplate] = useState("campus"); // 'campus' or 'master'
   const [recipient, setRecipient] = useState("");
-  const [issueDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [issueDate, setIssueDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [validityDate, setValidityDate] = useState(() => computeValidityISO(new Date().toISOString().slice(0, 10)));
   const [certNumber, setCertNumber] = useState("");
   const [loading, setLoading] = useState(false); // eslint-disable-line no-unused-vars
   const [firebaseStatus, setFirebaseStatus] = useState("unknown");
   const [firebaseError, setFirebaseError] = useState(""); // eslint-disable-line no-unused-vars
-  // eslint-disable-next-line no-unused-vars
+  
 
   const firebaseReady = firebaseReadyFlag;
   const [metadataSaved, setMetadataSaved] = useState(false);
@@ -196,7 +197,7 @@ export default function Admin() {
   
 
   /* -------------------- Save + Upload -------------------- */
-  // eslint-disable-next-line no-unused-vars
+  
   async function handleSaveMetadata() {
     if (!recipient.trim()) { toast.error("Please enter recipient name."); return; }
     if (!firebaseReady) {
@@ -208,8 +209,7 @@ export default function Admin() {
     try {
       await ensureSignedIn();
       const id = certNumber || (await generateUniqueCertID());
-      const validity = computeValidityISO(issueDate);
-      const encrypted = await encryptJSON({ certificateNumber: id, recipient, issueDate, validityDate: validity });
+      const encrypted = await encryptJSON({ certificateNumber: id, recipient, issueDate, validityDate });
       await setDoc(doc(db, "certificates", id), { enc: encrypted.ciphertext, iv: encrypted.iv, v: encrypted.version });
       setCertNumber(id);
       setMetadataSaved(true);
@@ -238,7 +238,7 @@ export default function Admin() {
         if (data && data.enc && data.iv) {
           try {
             rec = await decryptJSON({ ciphertext: data.enc, iv: data.iv });
-          } catch {}
+          } catch (e) { console.warn(e); }
         }
         if (!rec) {
           rec = { certificateNumber: data.certificateNumber, recipient: data.recipient, issueDate: data.issueDate, validityDate: data.validityDate };
@@ -340,7 +340,7 @@ export default function Admin() {
     pdf.save(`${certNumber || "certificate"}.pdf`);
   }
 
-  // eslint-disable-next-line no-unused-vars
+  
   async function _downloadTemplateImage() {
     try {
       const res = await fetch(backgroundUrl, { cache: "no-cache" });
@@ -360,7 +360,7 @@ export default function Admin() {
 
   /* -------------------- Certificate Preview (pixel-perfect) -------------------- */
   function CertificatePreview() {
-    const validityISO = computeValidityISO(issueDate);
+    const validityISO = validityDate;
 
     const CERT_WIDTH = 1920;
     const CERT_HEIGHT = 1326;
@@ -429,8 +429,11 @@ export default function Admin() {
               <label style={{ display: "block", marginBottom: 8 }}>Recipient Name</label>
               <input value={recipient} onChange={(e) => { setRecipient(e.target.value); setMetadataSaved(false); }} placeholder="Full name" style={{ width: "100%", padding: 8, marginBottom: 12, borderRadius: 6, background: "#0f1724", color: "#e6eef6" }} />
 
-              <label style={{ display: "block", marginBottom: 8 }}>Issue Date (auto)</label>
-              <input type="date" value={issueDate} disabled style={{ width: "100%", padding: 8, marginBottom: 12, borderRadius: 6, background: "#0f1724", color: "#e6eef6" }} />
+              <label style={{ display: "block", marginBottom: 8 }}>Issue Date</label>
+              <input type="date" value={issueDate} onChange={(e) => { const v = e.target.value; setIssueDate(v); setValidityDate(computeValidityISO(v)); setMetadataSaved(false); }} style={{ width: "100%", padding: 8, marginBottom: 12, borderRadius: 6, background: "#0f1724", color: "#e6eef6" }} />
+
+              <label style={{ display: "block", marginBottom: 8 }}>Validity Date</label>
+              <input type="date" value={validityDate} onChange={(e) => { setValidityDate(e.target.value); setMetadataSaved(false); }} style={{ width: "100%", padding: 8, marginBottom: 12, borderRadius: 6, background: "#0f1724", color: "#e6eef6" }} />
 
               <label style={{ display: "block", marginBottom: 8 }}>Certificate Number</label>
               <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
@@ -442,7 +445,7 @@ export default function Admin() {
               </div>
 
               <div style={{ fontSize: 13, color: "#b7c4d4", marginBottom: 12 }}>
-                Validity: <strong>{formatDateHuman(computeValidityISO(issueDate))}</strong> (1 year + 1 day)
+                Validity: <strong>{formatDateHuman(validityDate)}</strong> (1 year + 1 day by default)
               </div>
 
               <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>

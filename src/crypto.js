@@ -1,54 +1,48 @@
-const enc = new TextEncoder();
-const dec = new TextDecoder();
+const secret = import.meta.env.VITE_DATA_KEY || "";
+export const dataKeyPresent = Boolean(secret);
 
-const PASSPHRASE = import.meta.env.VITE_DATA_KEY || "";
-
-export const dataKeyPresent = Boolean(PASSPHRASE);
-
-async function deriveKey() {
-  const salt = enc.encode("csgc_salt_v1");
-  const baseKey = await crypto.subtle.importKey(
-    "raw",
-    enc.encode(PASSPHRASE),
-    { name: "PBKDF2" },
-    false,
-    ["deriveKey"]
-  );
-  return crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
-    baseKey,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"]
-  );
+let keyPromise = null;
+function getKey() {
+  if (!dataKeyPresent) throw new Error("Missing data key");
+  if (!keyPromise) {
+    const enc = new TextEncoder();
+    const data = enc.encode(secret);
+    keyPromise = crypto.subtle.digest("SHA-256", data).then((hash) =>
+      crypto.subtle.importKey("raw", hash, { name: "AES-GCM" }, false, ["encrypt", "decrypt"])
+    );
+  }
+  return keyPromise;
 }
 
-function toBase64(buf) {
-  const bytes = new Uint8Array(buf);
+function bytesToBase64(bytes) {
   let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const len = arr.byteLength;
+  for (let i = 0; i < len; i++) binary += String.fromCharCode(arr[i]);
   return btoa(binary);
 }
 
-function fromBase64(b64) {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+function base64ToBytes(b64) {
+  const binary = atob(String(b64));
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
 }
 
 export async function encryptJSON(obj) {
-  const key = await deriveKey();
+  const key = await getKey();
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const data = enc.encode(JSON.stringify(obj));
-  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data);
-  return { ciphertext: toBase64(cipher), iv: toBase64(iv), version: "v1" };
+  const data = new TextEncoder().encode(JSON.stringify(obj));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data);
+  return { version: 1, iv: bytesToBase64(iv), ciphertext: bytesToBase64(new Uint8Array(ct)) };
 }
 
-export async function decryptJSON(payload) {
-  const key = await deriveKey();
-  const iv = fromBase64(payload.iv);
-  const cipher = fromBase64(payload.ciphertext);
-  const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
-  return JSON.parse(dec.decode(plainBuf));
+export async function decryptJSON({ ciphertext, iv }) {
+  const key = await getKey();
+  const ct = base64ToBytes(ciphertext);
+  const ivb = base64ToBytes(iv);
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ivb }, key, ct);
+  const text = new TextDecoder().decode(pt);
+  return JSON.parse(text);
 }
